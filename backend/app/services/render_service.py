@@ -111,7 +111,8 @@ class PreparedMockup:
         self.is_landscape = False
 
 # ==================== CACHING ====================
-CACHE_DIR = ".cache/mockups"
+_SERVICE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CACHE_DIR = os.path.join(_SERVICE_DIR, "data", "cache")
 MAX_CACHED_MOCKUPS = 200
 
 def _get_cache_path(cache_key):
