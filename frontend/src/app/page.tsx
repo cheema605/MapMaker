@@ -364,311 +364,50 @@ export default function Home() {
             {activeTab === "style" && (
               <div className="space-y-5 anim-up">
                 <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <p className="text-[10px] font-semibold text-white/35 uppercase tracking-widest">Custom Map Colors & Settings</p>
-                    <button
-                      onClick={() => setConfig((p) => ({ ...p, useCustomStyles: !p.useCustomStyles }))}
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded transition-all ${
-                        config.useCustomStyles
-                          ? "bg-indigo-500/20 text-indigo-400 border border-indigo-500/30"
-                          : "bg-white/[0.05] text-white/40 border border-white/[0.08] hover:text-white"
-                      }`}
-                    >
-                      {config.useCustomStyles ? "Custom Mode: ON" : "Turn ON Custom"}
-                    </button>
-                  </div>
-
-                  {config.useCustomStyles ? (
-                    <div className="p-3.5 rounded-xl bg-white/[0.015] border border-white/[0.05] space-y-4">
-                      {/* Land & Water */}
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-1.5">
-                          <Label className="text-[9px] text-white/40 uppercase font-semibold">Land / Background</Label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="color"
-                              value={config.backgroundColor || "#ffffff"}
-                              onChange={(e) => setConfig((p) => ({ ...p, backgroundColor: e.target.value }))}
-                              className="w-8 h-8 rounded border border-white/10 bg-transparent cursor-pointer"
-                            />
-                            <span className="text-[10px] font-mono text-white/50">{config.backgroundColor}</span>
-                          </div>
+                  <p className="text-[10px] font-semibold text-white/35 uppercase tracking-widest mb-3">Map Themes</p>
+                  <div className="space-y-4">
+                    {ACTIVE_THEME_GROUPS.map((group) => (
+                      <div key={group.group}>
+                        <div className="flex items-center gap-2 mb-1.5">
+                          <span className="text-[10px] font-bold text-white/50">{group.group}</span>
+                          <span className="text-[9px] text-white/25">— {group.desc}</span>
                         </div>
-
-                        <div className="space-y-1.5">
-                          <Label className="text-[9px] text-white/40 uppercase font-semibold">Water</Label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="color"
-                              value={config.waterColor || "#cbdbe5"}
-                              onChange={(e) => setConfig((p) => ({ ...p, waterColor: e.target.value }))}
-                              className="w-8 h-8 rounded border border-white/10 bg-transparent cursor-pointer"
-                            />
-                            <span className="text-[10px] font-mono text-white/50">{config.waterColor}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Parks / Forest Settings */}
-                      <div className="space-y-2 pt-2 border-t border-white/[0.03]">
-                        <button
-                          onClick={() => setConfig((p) => ({ ...p, showParks: p.showParks !== false ? false : true }))}
-                          className="w-full flex items-center justify-between py-1"
-                        >
-                          <span className="text-[10px] font-semibold text-white/50 uppercase tracking-wider">Show Parks</span>
-                          <div className={`w-8 h-4 rounded-full transition-all relative ${config.showParks !== false ? "bg-indigo-500" : "bg-white/10"}`}>
-                            <div className={`absolute top-0.5 w-3 h-3 bg-white rounded-full transition-all shadow ${config.showParks !== false ? "left-4.5" : "left-0.5"}`} />
-                          </div>
-                        </button>
-                        {config.showParks !== false && (
-                          <div className="space-y-1.5 pl-1.5 border-l border-white/10">
-                            <Label className="text-[9px] text-white/40 uppercase font-semibold">Parks Color</Label>
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="color"
-                                value={config.parkColor || "#d8ecd0"}
-                                onChange={(e) => setConfig((p) => ({ ...p, parkColor: e.target.value }))}
-                                className="w-7 h-7 rounded border border-white/10 bg-transparent cursor-pointer"
-                              />
-                              <span className="text-[10px] font-mono text-white/50">{config.parkColor}</span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Labels / Text Settings */}
-                      <div className="space-y-2 pt-2 border-t border-white/[0.03]">
-                        <button
-                          onClick={() => setConfig((p) => ({ ...p, showLabels: p.showLabels !== false ? false : true }))}
-                          className="w-full flex items-center justify-between py-1"
-                        >
-                          <span className="text-[10px] font-semibold text-white/50 uppercase tracking-wider">Show Map Labels</span>
-                          <div className={`w-8 h-4 rounded-full transition-all relative ${config.showLabels !== false ? "bg-indigo-500" : "bg-white/10"}`}>
-                            <div className={`absolute top-0.5 w-3 h-3 bg-white rounded-full transition-all shadow ${config.showLabels !== false ? "left-4.5" : "left-0.5"}`} />
-                          </div>
-                        </button>
-                        {config.showLabels !== false && (
-                          <div className="space-y-3 pl-1.5 border-l border-white/10">
-                            <div className="grid grid-cols-2 gap-3">
-                              <div className="space-y-1.5">
-                                <Label className="text-[9px] text-white/40 uppercase font-semibold">Label Font</Label>
-                                <select
-                                  value={config.labelFont || "sans-serif"}
-                                  onChange={(e) => setConfig((p) => ({ ...p, labelFont: e.target.value as any }))}
-                                  className="w-full bg-[#161616] border border-white/[0.08] text-white rounded p-1.5 text-[11px] outline-none"
-                                >
-                                  <option value="sans-serif">Sans-Serif</option>
-                                  <option value="serif">Serif</option>
-                                  <option value="monospace">Monospace</option>
-                                </select>
-                              </div>
-                              <div className="space-y-1.5">
-                                <Label className="text-[9px] text-white/40 uppercase font-semibold">Text Color</Label>
-                                <div className="flex items-center gap-2">
-                                  <input
-                                    type="color"
-                                    value={config.labelColor || "#333333"}
-                                    onChange={(e) => setConfig((p) => ({ ...p, labelColor: e.target.value }))}
-                                    className="w-7 h-7 rounded border border-white/10 bg-transparent cursor-pointer"
-                                  />
-                                  <span className="text-[10px] font-mono text-white/50">{config.labelColor}</span>
-                                </div>
-                              </div>
-                            </div>
-                            <div className="space-y-1.5">
-                              <Label className="text-[9px] text-white/40 uppercase font-semibold">Text Halo Color</Label>
-                              <div className="flex items-center gap-2">
-                                <input
-                                  type="color"
-                                  value={config.labelHaloColor || "#ffffff"}
-                                  onChange={(e) => setConfig((p) => ({ ...p, labelHaloColor: e.target.value }))}
-                                  className="w-7 h-7 rounded border border-white/10 bg-transparent cursor-pointer"
-                                />
-                                <span className="text-[10px] font-mono text-white/50">{config.labelHaloColor}</span>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Road Minor Settings */}
-                      <div className="space-y-2 pt-2 border-t border-white/[0.03]">
-                        <div className="flex justify-between items-center">
-                          <Label className="text-[9px] text-white/40 uppercase font-semibold">Minor / Local Roads</Label>
-                          <input
-                            type="color"
-                            value={config.roadMinorColor || "#ffffff"}
-                            onChange={(e) => setConfig((p) => ({ ...p, roadMinorColor: e.target.value }))}
-                            className="w-6 h-6 rounded bg-transparent cursor-pointer"
-                          />
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <input
-                            type="range"
-                            min="0.3"
-                            max="4"
-                            step="0.1"
-                            value={config.roadMinorWidth || 1.0}
-                            onChange={(e) => setConfig((p) => ({ ...p, roadMinorWidth: parseFloat(e.target.value) }))}
-                            className="flex-1 accent-indigo-500 bg-white/10 h-1 rounded-lg cursor-pointer"
-                          />
-                          <span className="text-[10px] font-mono text-white/40 w-8 text-right">{config.roadMinorWidth}px</span>
-                        </div>
-                      </div>
-
-                      {/* Road Major Settings */}
-                      <div className="space-y-2 pt-2 border-t border-white/[0.03]">
-                        <div className="flex justify-between items-center">
-                          <Label className="text-[9px] text-white/40 uppercase font-semibold">Major Roads / Highways</Label>
-                          <input
-                            type="color"
-                            value={config.roadMajorColor || "#e9ac63"}
-                            onChange={(e) => setConfig((p) => ({ ...p, roadMajorColor: e.target.value }))}
-                            className="w-6 h-6 rounded bg-transparent cursor-pointer"
-                          />
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <input
-                            type="range"
-                            min="0.8"
-                            max="8"
-                            step="0.2"
-                            value={config.roadMajorWidth || 2.5}
-                            onChange={(e) => setConfig((p) => ({ ...p, roadMajorWidth: parseFloat(e.target.value) }))}
-                            className="flex-1 accent-indigo-500 bg-white/10 h-1 rounded-lg cursor-pointer"
-                          />
-                          <span className="text-[10px] font-mono text-white/40 w-8 text-right">{config.roadMajorWidth}px</span>
-                        </div>
-                      </div>
-
-                      {/* Road Cap Settings */}
-                      <div className="space-y-1.5 pt-2 border-t border-white/[0.03]">
-                        <Label className="text-[9px] text-white/40 uppercase font-semibold">Road Cap style</Label>
-                        <select
-                          value={config.roadCap || "round"}
-                          onChange={(e) => setConfig((p) => ({ ...p, roadCap: e.target.value as any }))}
-                          className="w-full bg-[#161616] border border-white/[0.08] text-white rounded p-1.5 text-[11px] outline-none"
-                        >
-                          <option value="round">Round Caps (Organic)</option>
-                          <option value="square">Square Caps (Schematic)</option>
-                        </select>
-                      </div>
-
-                      {/* Buildings Settings */}
-                      <div className="space-y-2 pt-2 border-t border-white/[0.03]">
-                        <button
-                          onClick={() => setConfig((p) => ({ ...p, showBuildings: p.showBuildings !== false ? false : true }))}
-                          className="w-full flex items-center justify-between py-1"
-                        >
-                          <span className="text-[10px] font-semibold text-white/50 uppercase tracking-wider">Show Buildings</span>
-                          <div className={`w-8 h-4 rounded-full transition-all relative ${config.showBuildings !== false ? "bg-indigo-500" : "bg-white/10"}`}>
-                            <div className={`absolute top-0.5 w-3 h-3 bg-white rounded-full transition-all shadow ${config.showBuildings !== false ? "left-4.5" : "left-0.5"}`} />
-                          </div>
-                        </button>
-                        {config.showBuildings !== false && (
-                          <div className="space-y-3 pl-1.5 border-l border-white/10">
+                        <div className="space-y-1">
+                          {group.themes.map((t) => (
                             <button
-                              onClick={() => setConfig((p) => ({ ...p, extrudeBuildings: !p.extrudeBuildings }))}
-                              className="w-full flex items-center justify-between py-1"
+                              key={t.id}
+                              onClick={() => {
+                                if (t.config) {
+                                  setConfig((p) => ({
+                                    ...p,
+                                    theme: t.id,
+                                    ...t.config,
+                                  }));
+                                } else {
+                                  setConfig((p) => ({
+                                    ...p,
+                                    theme: t.id,
+                                    useCustomStyles: false,
+                                  }));
+                                }
+                              }}
+                              className={`w-full flex items-center justify-between p-2 rounded-lg border transition-all text-left ${
+                                config.theme === t.id
+                                  ? "bg-indigo-500/10 border-indigo-500/40"
+                                  : "bg-white/[0.015] border-white/[0.05] hover:bg-white/[0.04] hover:border-white/[0.09]"
+                              }`}
                             >
-                              <span className="text-[9px] font-semibold text-white/40 uppercase tracking-wider">Extrude 3D Buildings</span>
-                              <div className={`w-8 h-4 rounded-full transition-all relative ${config.extrudeBuildings ? "bg-indigo-500" : "bg-white/10"}`}>
-                                <div className={`absolute top-0.5 w-3 h-3 bg-white rounded-full transition-all shadow ${config.extrudeBuildings ? "left-4.5" : "left-0.5"}`} />
+                              <div>
+                                <p className={`text-[11px] font-medium ${config.theme === t.id ? "text-white" : "text-white/65"}`}>{t.label}</p>
+                                <p className="text-[9px] text-white/30 leading-tight">{t.desc}</p>
                               </div>
+                              {config.theme === t.id && <Check className="w-3 h-3 text-indigo-400 shrink-0" />}
                             </button>
-
-                            <div className="grid grid-cols-2 gap-3">
-                              <div className="space-y-1.5">
-                                <Label className="text-[9px] text-white/40 uppercase font-semibold">Building Color</Label>
-                                <input
-                                  type="color"
-                                  value={config.buildingColor || "#cccccc"}
-                                  onChange={(e) => setConfig((p) => ({ ...p, buildingColor: e.target.value }))}
-                                  className="w-7 h-7 rounded border border-white/10 bg-transparent cursor-pointer"
-                                />
-                              </div>
-                              <div className="space-y-1.5">
-                                <Label className="text-[9px] text-white/40 uppercase font-semibold">Opacity</Label>
-                                <div className="flex items-center gap-2">
-                                  <input
-                                    type="range"
-                                    min="0.1"
-                                    max="1"
-                                    step="0.1"
-                                    value={config.buildingOpacity ?? 0.6}
-                                    onChange={(e) => setConfig((p) => ({ ...p, buildingOpacity: parseFloat(e.target.value) }))}
-                                    className="flex-1 accent-indigo-500 bg-white/10 h-1 rounded-lg cursor-pointer"
-                                  />
-                                  <span className="text-[9px] font-mono text-white/30">{config.buildingOpacity ?? 0.6}</span>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        )}
+                          ))}
+                        </div>
                       </div>
-
-                      {/* Advanced Settings Collapsible */}
-                      <details className="group pt-2 border-t border-white/[0.03]">
-                        <summary className="flex items-center justify-between text-[10px] text-white/40 font-semibold cursor-pointer uppercase tracking-widest hover:text-white/60 select-none py-1">
-                          Advanced Overrides (CSS / JS)
-                          <ChevronRight className="w-3.5 h-3.5 group-open:rotate-90 transition-transform" />
-                        </summary>
-                        <div className="pt-2.5 space-y-2">
-                          <Label className="text-[8px] text-white/30 uppercase font-bold tracking-wider block">Custom JavaScript Code</Label>
-                          <textarea
-                            value={config.advancedCustomJs || ""}
-                            onChange={(e) => setConfig((p) => ({ ...p, advancedCustomJs: e.target.value }))}
-                            placeholder="// custom logic with map context e.g.&#13;map.setPaintProperty('building', 'fill-color', '#ff0000');"
-                            className="w-full h-24 bg-black/40 border border-white/[0.08] rounded-lg p-2.5 text-[10px] font-mono text-indigo-200 placeholder-white/20 outline-none focus:border-indigo-500/30 transition-all resize-y"
-                          />
-                        </div>
-                      </details>
-                    </div>
-                  ) : (
-                    <div className="space-y-4">
-                      {ACTIVE_THEME_GROUPS.map((group) => (
-                        <div key={group.group}>
-                          <div className="flex items-center gap-2 mb-1.5">
-                            <span className="text-[10px] font-bold text-white/50">{group.group}</span>
-                            <span className="text-[9px] text-white/25">— {group.desc}</span>
-                          </div>
-                          <div className="space-y-1">
-                            {group.themes.map((t) => (
-                              <button
-                                key={t.id}
-                                onClick={() => {
-                                  if (t.config) {
-                                    setConfig((p) => ({
-                                      ...p,
-                                      theme: t.id,
-                                      ...t.config,
-                                    }));
-                                  } else {
-                                    setConfig((p) => ({
-                                      ...p,
-                                      theme: t.id,
-                                      useCustomStyles: false,
-                                    }));
-                                  }
-                                }}
-                                className={`w-full flex items-center justify-between p-2 rounded-lg border transition-all text-left ${
-                                  config.theme === t.id
-                                    ? "bg-indigo-500/10 border-indigo-500/40"
-                                    : "bg-white/[0.015] border-white/[0.05] hover:bg-white/[0.04] hover:border-white/[0.09]"
-                                }`}
-                              >
-                                <div>
-                                  <p className={`text-[11px] font-medium ${config.theme === t.id ? "text-white" : "text-white/65"}`}>{t.label}</p>
-                                  <p className="text-[9px] text-white/30 leading-tight">{t.desc}</p>
-                                </div>
-                                {config.theme === t.id && <Check className="w-3 h-3 text-indigo-400 shrink-0" />}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                    ))}
+                  </div>
                 </div>
 
                 <div>
