@@ -1,0 +1,467 @@
+import os
+import math
+import time
+import glob
+import urllib.request
+import urllib.error
+import hashlib
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+import numpy as np
+
+# Directory Configs
+DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+CACHE_DIR = os.path.join(DATA_DIR, "location_cache")
+TILES_DIR = os.path.join(DATA_DIR, "tiles_temp")
+os.makedirs(CACHE_DIR, exist_ok=True)
+os.makedirs(TILES_DIR, exist_ok=True)
+
+# Cache expiry setting: 10 minutes (600 seconds) of inactivity
+CACHE_EXPIRY_SECONDS = 600
+
+def cleanup_expired_cache():
+    """Removes cached location images that haven't been accessed in CACHE_EXPIRY_SECONDS."""
+    now = time.time()
+    pattern = os.path.join(CACHE_DIR, "*.png")
+    for filepath in glob.glob(pattern):
+        try:
+            # Check last access time
+            last_access = os.path.getatime(filepath)
+            if now - last_access > CACHE_EXPIRY_SECONDS:
+                os.remove(filepath)
+                # Also delete associated .meta if present
+                meta_path = filepath + ".meta"
+                if os.path.exists(meta_path):
+                    os.remove(meta_path)
+        except Exception as e:
+            print(f"Error during cache cleanup of {filepath}: {e}")
+
+# Coordinate Conversions
+def lon2tile(lon: float, zoom: int) -> float:
+    return ((lon + 180.0) / 360.0) * (2.0 ** zoom)
+
+def lat2tile(lat: float, zoom: int) -> float:
+    lat_rad = math.radians(lat)
+    return ((1.0 - math.log(math.tan(lat_rad) + (1.0 / math.cos(lat_rad))) / math.pi) / 2.0) * (2.0 ** zoom)
+
+def tile2lon(x: float, z: int) -> float:
+    return x / (2.0 ** z) * 360.0 - 180.0
+
+def tile2lat(y: float, z: int) -> float:
+    n = math.pi - 2.0 * math.pi * y / (2.0 ** z)
+    return math.degrees(math.atan(0.5 * (math.exp(n) - math.exp(-n))))
+
+def latLngToDMS(lat: float, lng: float) -> str:
+    def formatDMS(val: float, posChar: str, negChar: str) -> str:
+        isPos = val >= 0
+        absVal = abs(val)
+        deg = math.floor(absVal)
+        minFloat = (absVal - deg) * 60
+        min_val = math.floor(minFloat)
+        sec = round((minFloat - min_val) * 60)
+        suffix = posChar if isPos else negChar
+        return f"{deg}° {min_val}' {sec}\" {suffix}"
+
+    latStr = formatDMS(lat, "N", "S")
+    lngStr = formatDMS(lng, "E", "W")
+    return f"{latStr}  /  {lngStr}"
+
+# Font Finding Logic (Purely offline search of system TTF files)
+def find_system_font(font_name: str, style="regular") -> str:
+    """Searches /usr/share/fonts recursively for suitable TTF files."""
+    search_dirs = [
+        "/usr/share/fonts",
+        "/usr/local/share/fonts",
+        os.path.expanduser("~/.fonts")
+    ]
+    
+    font_name = font_name.lower().replace(" ", "").replace("-", "")
+    
+    # Priority matching keywords in filename
+    for base_dir in search_dirs:
+        if not os.path.exists(base_dir):
+            continue
+        for root, _, files in os.walk(base_dir):
+            for file in files:
+                if file.endswith(".ttf") or file.endswith(".otf"):
+                    filepath = os.path.join(root, file)
+                    filename_lower = file.lower()
+                    
+                    # Exact style matches
+                    if font_name in filename_lower:
+                        if style == "bold" and "bold" in filename_lower:
+                            return filepath
+                        if style == "italic" and "italic" in filename_lower:
+                            return filepath
+                        if style == "regular" and "regular" in filename_lower:
+                            return filepath
+                            
+    # Fallback to general matches for this family
+    for base_dir in search_dirs:
+        if not os.path.exists(base_dir):
+            continue
+        for root, _, files in os.walk(base_dir):
+            for file in files:
+                if file.endswith(".ttf") or file.endswith(".otf"):
+                    filepath = os.path.join(root, file)
+                    filename_lower = file.lower()
+                    if font_name in filename_lower:
+                        return filepath
+                        
+    # System Defaults if requested font not found
+    default_names = ["dejavusans", "liberationsans", "ubuntu", "freesans", "dejavuserif", "dejavusansmono"]
+    for fallback in default_names:
+        for base_dir in search_dirs:
+            if not os.path.exists(base_dir):
+                continue
+            for root, _, files in os.walk(base_dir):
+                for file in files:
+                    if file.endswith(".ttf"):
+                        filepath = os.path.join(root, file)
+                        filename_lower = file.lower()
+                        if fallback in filename_lower:
+                            if style == "bold" and "bold" in filename_lower:
+                                return filepath
+                            if style == "italic" and "italic" in filename_lower:
+                                return filepath
+                            if style == "regular" and "regular" in filename_lower:
+                                return filepath
+                            return filepath
+                            
+    # Absolute fallbacks
+    for path in [
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf"
+    ]:
+        if os.path.exists(path):
+            return path
+            
+    return ""
+
+def get_font(font_name: str, size: int, style="regular") -> ImageFont.ImageFont:
+    path = find_system_font(font_name, style)
+    if path:
+        try:
+            return ImageFont.truetype(path, size)
+        except Exception:
+            pass
+    return ImageFont.load_default()
+
+# Colorization Transformation
+def colorize_map(image: Image.Image, theme: str) -> Image.Image:
+    """Colorizes Positron/light-gray raster tiles to match theme designs."""
+    theme = theme.lower()
+    
+    # Define Palette colors
+    if "cream" in theme or "positron" in theme:
+        # Cream Terracotta style
+        land_color = (244, 238, 225, 255) # cream base
+        water_color = (192, 120, 74, 255) # terracotta orange
+        road_color = (40, 40, 40, 255)    # dark roads
+        park_color = (212, 232, 200, 255)
+    elif "navy" in theme or "dark_gray" in theme or "dark_matter" in theme or "obsidian" in theme:
+        # Midnight Navy style
+        land_color = (13, 27, 42, 255)    # deep navy base
+        water_color = (42, 95, 143, 255)  # brighter blue water
+        road_color = (255, 255, 255, 255) # white major roads
+        park_color = (18, 32, 56, 255)
+    elif "sage" in theme or "alidade_smooth" in theme:
+        # Sage Garden style
+        land_color = (90, 122, 90, 255)   # sage green base
+        water_color = (165, 196, 212, 255) # soft sky blue
+        road_color = (255, 255, 255, 255) # white roads
+        park_color = (74, 106, 74, 255)
+    elif "mono" in theme or "toner" in theme:
+        # Mono Black style
+        land_color = (17, 17, 17, 255)    # pure dark base
+        water_color = (34, 34, 34, 255)   # dark gray water
+        road_color = (224, 224, 224, 255) # light gray roads
+        park_color = (25, 25, 25, 255)
+    else:
+        # Voyager Default
+        return image
+
+    # Process image pixels using NumPy for extreme speed
+    np_img = np.array(image.convert("RGBA"))
+    r, g, b, a = np_img[:,:,0], np_img[:,:,1], np_img[:,:,2], np_img[:,:,3]
+
+    # CartoDB Positron color detection:
+    # 1. Water: blueish (b > r and b > g and b > 210)
+    water_mask = (b > r) & (b > g) & (b > 210)
+    
+    # 2. Roads: neutral gray to white (abs(r-g) < 5 and abs(g-b) < 5) and (r < 235 and r > 100)
+    road_mask = (np.abs(r.astype(int) - g.astype(int)) < 8) & (np.abs(g.astype(int) - b.astype(int)) < 8) & (r < 235) & (r > 80)
+    
+    # 3. Parks / Greenery: greenish (g > r + 3 and g > b + 3)
+    park_mask = (g.astype(int) - r.astype(int) > 2) & (g.astype(int) - b.astype(int) > 2)
+
+    # Apply colors
+    # Background (Default everything else that is bright/land)
+    out = np.zeros_like(np_img)
+    out[:,:,0] = land_color[0]
+    out[:,:,1] = land_color[1]
+    out[:,:,2] = land_color[2]
+    out[:,:,3] = land_color[3]
+
+    # Apply park layer
+    out[park_mask] = park_color
+    
+    # Apply water layer
+    out[water_mask] = water_color
+    
+    # Apply road layer
+    out[road_mask] = road_color
+
+    return Image.fromarray(out, "RGBA")
+
+def fetch_tile(x: int, y: int, z: int, show_labels: bool = False) -> Image.Image:
+    """Downloads a single raster tile from CartoDB and stores it in temp directory."""
+    tile_style = "light_all" if show_labels else "light_nolabels"
+    url = f"https://a.basemaps.cartocdn.com/rastertiles/{tile_style}/{z}/{x}/{y}.png"
+    tile_filename = f"tile_{tile_style}_{z}_{x}_{y}.png"
+    tile_path = os.path.join(TILES_DIR, tile_filename)
+    
+    if os.path.exists(tile_path):
+        try:
+            return Image.open(tile_path).convert("RGBA")
+        except Exception:
+            pass
+
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=5) as response:
+            with open(tile_path, "wb") as f:
+                f.write(response.read())
+        return Image.open(tile_path).convert("RGBA")
+    except Exception as e:
+        print(f"Error fetching tile {z}/{x}/{y}: {e}")
+        # Return fallback transparent tile
+        return Image.new("RGBA", (256, 256), (255, 255, 255, 255))
+
+def get_location_map_image(lat: float, lng: float, zoom: int, theme: str, map_w: int, map_h: int, show_labels: bool = False) -> Image.Image:
+    """Stitches tiles around a center location and crops them to the exact width and height."""
+    # Calculate tile coordinates at center
+    cx_tile = lon2tile(lng, zoom)
+    cy_tile = lat2tile(lat, zoom)
+
+    # Range of tiles required
+    half_w = (map_w / 2.0) / 256.0
+    half_h = (map_h / 2.0) / 256.0
+    
+    min_tx = math.floor(cx_tile - half_w)
+    max_tx = math.ceil(cx_tile + half_w)
+    min_ty = math.floor(cy_tile - half_h)
+    max_ty = math.ceil(cy_tile + half_h)
+
+    cols = max_tx - min_tx + 1
+    rows = max_ty - min_ty + 1
+
+    # Stitch tiles
+    stitched = Image.new("RGBA", (cols * 256, rows * 256))
+    for ty in range(min_ty, max_ty + 1):
+        for tx in range(min_tx, max_tx + 1):
+            tile = fetch_tile(tx, ty, zoom, show_labels)
+            px = (tx - min_tx) * 256
+            py = (ty - min_ty) * 256
+            stitched.paste(tile, (px, py))
+
+    # Apply colorization scheme
+    colorized_stitched = colorize_map(stitched, theme)
+
+    # Calculate exact cropping coordinates on the stitched image
+    # center pixel inside the stitched image
+    center_px_x = (cx_tile - min_tx) * 256
+    center_px_y = (cy_tile - min_ty) * 256
+
+    crop_left = int(center_px_x - map_w / 2.0)
+    crop_top = int(center_px_y - map_h / 2.0)
+    crop_right = crop_left + map_w
+    crop_bottom = crop_top + map_h
+
+    cropped = colorized_stitched.crop((crop_left, crop_top, crop_right, crop_bottom))
+    return cropped
+
+def render_map_poster_server(config_dict: dict, width: int = 1500, height: int = 2000) -> Image.Image:
+    """
+    Renders a complete, high-resolution cartographic poster on the server.
+    Uses pure mathematical data: lat, lng, zoom, layout, theme, fonts, titles.
+    """
+    # Trigger cleanup of old caches
+    cleanup_expired_cache()
+
+    lat = float(config_dict.get("lat", 0.0))
+    lng = float(config_dict.get("lng", 0.0))
+    zoom = int(config_dict.get("zoom", 12))
+    theme = config_dict.get("theme", "cream")
+    layout = config_dict.get("layout", "classic")
+    title = config_dict.get("title", "Custom City").upper()
+    subtitle = config_dict.get("subtitle", "Custom Region").upper()
+    show_coords = config_dict.get("showCoordinates", True)
+    font_family = config_dict.get("font", "sans")
+    show_labels = config_dict.get("showLabels", True)
+
+    # Generate a unique cache key based on coordinates and styling configurations
+    cache_str = f"{lat:.6f}_{lng:.6f}_{zoom}_{theme}_{layout}_{title}_{subtitle}_{show_coords}_{font_family}_{show_labels}_{width}_{height}"
+    cache_hash = hashlib.md5(cache_str.encode("utf-8")).hexdigest()
+    cache_path = os.path.join(CACHE_DIR, f"{cache_hash}.png")
+
+    if os.path.exists(cache_path):
+        # Update last accessed time (LRU behavior)
+        os.utime(cache_path, None)
+        try:
+            return Image.open(cache_path).convert("RGBA")
+        except Exception:
+            pass
+
+    # Determine theme background and text colors
+    is_dark = theme.lower() in ["dark_matter", "dark_matter_nl", "dark_gray", "obsidian", "urban_dark", "navy", "mono", "toner"]
+    bg_color = (8, 8, 8, 255) if is_dark else (255, 255, 255, 255)
+    
+    # Exact background matching for Cream theme
+    if "cream" in theme.lower() or "positron" in theme.lower():
+        bg_color = (244, 238, 225, 255)
+        text_color = (26, 26, 26, 255)
+        border_color = (26, 26, 26, 255)
+    elif "navy" in theme.lower() or "dark_matter" in theme.lower() or "obsidian" in theme.lower() or "dark_gray" in theme.lower():
+        bg_color = (13, 27, 42, 255)
+        text_color = (240, 240, 240, 255)
+        border_color = (240, 240, 240, 255)
+    elif "sage" in theme.lower() or "alidade_smooth" in theme.lower():
+        bg_color = (90, 122, 90, 255)
+        text_color = (255, 255, 255, 255)
+        border_color = (255, 255, 255, 255)
+    elif "mono" in theme.lower() or "toner" in theme.lower():
+        bg_color = (17, 17, 17, 255)
+        text_color = (255, 255, 255, 255)
+        border_color = (255, 255, 255, 255)
+    else:
+        text_color = (255, 255, 255, 255) if is_dark else (17, 17, 17, 255)
+        border_color = text_color
+
+    # Initialize poster canvas
+    poster = Image.new("RGBA", (width, height), bg_color)
+    draw = ImageDraw.Draw(poster)
+
+    # Size configurations
+    map_x, map_y = 0, 0
+    map_w, map_h = width, height
+    border_thickness = 0
+
+    if layout == "classic":
+        padding = int(width * 0.05)
+        map_x = padding
+        map_y = padding
+        map_w = width - padding * 2
+        map_h = height - int(padding * 3.2)
+        border_thickness = 3
+    elif layout == "circle":
+        padding = int(width * 0.05)
+        map_w = width - padding * 2
+        map_h = map_w
+        map_x = padding
+        map_y = int(padding * 1.5)
+    elif layout == "bordered":
+        margin = int(width * 0.03)
+        map_x = margin
+        map_y = margin
+        map_w = width - margin * 2
+        map_h = height - margin * 2
+        border_thickness = 5
+
+    # Get location map
+    map_image = get_location_map_image(lat, lng, zoom, theme, map_w, map_h, show_labels)
+
+    # Draw map onto canvas (with clipping if circular layout)
+    if layout == "circle":
+        cx = map_x + map_w // 2
+        cy = map_y + map_h // 2
+        r = map_w // 2
+
+        # Create circle mask
+        mask = Image.new("L", (width, height), 0)
+        mask_draw = ImageDraw.Draw(mask)
+        mask_draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+
+        # Paste map through circular mask
+        poster.paste(map_image, (map_x, map_y), map_image)
+        # Apply circle clip mask
+        blank = Image.new("RGBA", (width, height), bg_color)
+        poster = Image.composite(poster, blank, mask)
+        
+        # Circle stroke outline
+        draw = ImageDraw.Draw(poster)
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=border_color, width=4)
+    else:
+        poster.paste(map_image, (map_x, map_y))
+        if border_thickness > 0:
+            draw.rectangle(
+                [map_x, map_y, map_x + map_w, map_y + map_h],
+                outline=border_color,
+                width=border_thickness
+            )
+
+    # Draw Typography labels
+    # Load fonts
+    title_font_name = "dejavusans"
+    subtitle_font_name = "dejavusans"
+    coord_font_name = "dejavusansmono"
+
+    if font_family == "serif" or font_family == "playfair":
+        title_font_name = "dejavuserif"
+        subtitle_font_name = "dejavuserif"
+        coord_font_name = "dejavuserif"
+    elif font_family == "mono" or font_family == "fira":
+        title_font_name = "dejavusansmono"
+        subtitle_font_name = "dejavusansmono"
+        coord_font_name = "dejavusansmono"
+
+    # Font Sizes
+    f_title = get_font(title_font_name, 72, "bold")
+    f_sub = get_font(subtitle_font_name, 30, "regular")
+    f_coords = get_font(coord_font_name, 20, "regular")
+
+    # Layout text Y alignment
+    if layout == "classic":
+        text_y = height - int(height * 0.05) - 140
+    elif layout == "circle":
+        text_y = map_y + map_h + 80
+    elif layout == "minimal":
+        text_y = height - 200
+        # Draw gradient backing block for readability
+        grad_mask = Image.new("L", (width, height), 0)
+        grad_draw = ImageDraw.Draw(grad_mask)
+        for y_coord in range(height - 300, height):
+            opacity = int(((y_coord - (height - 300)) / 300.0) * 230)
+            grad_draw.line([(0, y_coord), (width, y_coord)], fill=opacity)
+        
+        solid_bg = Image.new("RGBA", (width, height), bg_color)
+        poster = Image.composite(solid_bg, poster, grad_mask)
+        draw = ImageDraw.Draw(poster)
+    elif layout == "bordered":
+        text_y = height - int(width * 0.03) - 170
+
+    # Draw texts centered
+    # Title
+    draw.text((width // 2, text_y), title, fill=text_color, font=f_title, anchor="mm")
+    
+    # Subtitle
+    sub_color = (130, 130, 130, 255) if is_dark else (80, 80, 80, 255)
+    # Match layout colors
+    if "cream" in theme.lower():
+        sub_color = (100, 100, 100, 255)
+    draw.text((width // 2, text_y + 65), subtitle, fill=sub_color, font=f_sub, anchor="mm")
+    
+    # Coordinates
+    if show_coords:
+        coords_str = latLngToDMS(lat, lng)
+        coord_color = (90, 90, 90, 255) if is_dark else (150, 150, 150, 255)
+        if "cream" in theme.lower():
+            coord_color = (120, 120, 120, 255)
+        draw.text((width // 2, text_y + 115), coords_str, fill=coord_color, font=f_coords, anchor="mm")
+
+    # Save to local location cache directory
+    poster.save(cache_path, "PNG")
+    
+    return poster

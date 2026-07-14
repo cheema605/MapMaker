@@ -4,7 +4,7 @@ import json
 import shutil
 import logging
 from typing import List, Optional
-from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form, Response
+from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form, Response, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse
@@ -18,9 +18,11 @@ from .core.auth import (
     verify_password,
     create_access_token,
     get_current_user,
-    get_current_admin_user
+    get_current_admin_user,
+    get_current_client_user
 )
-from .services import render_service
+from .services import render_service, map_generator
+from .services.email_service import send_verification_email
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -49,7 +51,8 @@ try:
         admin = models.User(
             email="admin@mapmaker.com",
             hashed_password=hashed_pw,
-            is_admin=True
+            is_admin=True,
+            is_verified=True
         )
         db.add(admin)
         logger.info("Seeded default admin user: admin@mapmaker.com / adminpassword")
@@ -66,175 +69,11 @@ try:
         db.add_all(frames)
         logger.info("Seeded default frames")
 
-    # Default Themes
-    existing_themes = db.query(models.CustomMapTheme).all()
-    if not existing_themes:
-        themes = [
-            # CartoDB
-            models.CustomMapTheme(id="positron_nl", label="Positron", description="Minimal light, no labels", theme_group="CartoDB", tile_url="https://a.basemaps.cartocdn.com/rastertiles/light_nolabels/{z}/{x}/{y}{r}.png", is_dark=False, swatch_colors="#f5f5f5,#d4e8f5,#cccccc"),
-            models.CustomMapTheme(id="dark_matter_nl", label="Dark Matter", description="Pure black, no labels", theme_group="CartoDB", tile_url="https://a.basemaps.cartocdn.com/rastertiles/dark_nolabels/{z}/{x}/{y}{r}.png", is_dark=True, swatch_colors="#1a1a2e,#0d1117,#2a2a4a"),
-            models.CustomMapTheme(id="voyager", label="Voyager", description="Colorful street map with labels", theme_group="CartoDB", tile_url="https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", is_dark=False, swatch_colors="#f0ece4,#c8d8f0,#e8d8a8"),
-            models.CustomMapTheme(id="voyager_nl", label="Voyager Clean", description="Voyager, no labels", theme_group="CartoDB", tile_url="https://a.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}{r}.png", is_dark=False, swatch_colors="#f0ece4,#c8d8f0,#e8d8b8"),
-            # Stadia / Stamen
-            models.CustomMapTheme(id="alidade_smooth", label="Alidade Light", description="Ultra-smooth vector light style", theme_group="Stadia / Stamen", tile_url="https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png", is_dark=False, swatch_colors="#f4f4f0,#cce0f0,#e8e8e0"),
-            models.CustomMapTheme(id="alidade_smooth_dark", label="Alidade Dark", description="Ultra-smooth vector dark style", theme_group="Stadia / Stamen", tile_url="https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png", is_dark=True, swatch_colors="#1e2030,#162035,#2a2a40"),
-            models.CustomMapTheme(id="toner", label="Toner B&W", description="High-contrast black & white editorial", theme_group="Stadia / Stamen", tile_url="https://tiles.stadiamaps.com/tiles/stamen_toner/{z}/{x}/{y}{r}.png", is_dark=True, swatch_colors="#ffffff,#000000,#888888"),
-            models.CustomMapTheme(id="toner_lite", label="Toner Lite", description="Soft grayscale editorial look", theme_group="Stadia / Stamen", tile_url="https://tiles.stadiamaps.com/tiles/stamen_toner_lite/{z}/{x}/{y}{r}.png", is_dark=False, swatch_colors="#f5f5f5,#cccccc,#888888"),
-            models.CustomMapTheme(id="watercolor", label="Watercolor", description="Hand-painted painterly look", theme_group="Stadia / Stamen", tile_url="https://tiles.stadiamaps.com/tiles/stamen_watercolor/{z}/{x}/{y}.jpg", is_dark=False, swatch_colors="#f0e8d0,#a8c8e8,#c8d8b0"),
-            models.CustomMapTheme(id="terrain", label="Terrain", description="Topographic with vegetation & labels", theme_group="Stadia / Stamen", tile_url="https://tiles.stadiamaps.com/tiles/stamen_terrain/{z}/{x}/{y}{r}.png", is_dark=False, swatch_colors="#e8f0d8,#b0c8e8,#c8a870"),
-            models.CustomMapTheme(id="outdoors", label="Outdoors", description="Trails, hiking paths & contours", theme_group="Stadia / Stamen", tile_url="https://tiles.stadiamaps.com/tiles/outdoors/{z}/{x}/{y}{r}.png", is_dark=False, swatch_colors="#f0ece8,#c8d8e8,#d0c8a8"),
-            # ESRI / ArcGIS
-            models.CustomMapTheme(id="natgeo", label="NatGeo", description="National Geographic editorial style", theme_group="ESRI / ArcGIS", tile_url="https://server.arcgisonline.com/ArcGIS/rest/services/NatGeo_World_Map/MapServer/tile/{z}/{y}/{x}", is_dark=False, swatch_colors="#e8d8b8,#a8c8d8,#c8a870"),
-            models.CustomMapTheme(id="street", label="World Street", description="Detailed POIs & landmark labels", theme_group="ESRI / ArcGIS", tile_url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", is_dark=False, swatch_colors="#f8f0e8,#c8d8f0,#e8c880"),
-            models.CustomMapTheme(id="topo", label="World Topo", description="Contour lines & terrain shading", theme_group="ESRI / ArcGIS", tile_url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", is_dark=False, swatch_colors="#f0ece0,#b0d0e8,#c8e0b0"),
-            models.CustomMapTheme(id="gray", label="Gray Canvas", description="Ultra-minimal muted gray base", theme_group="ESRI / ArcGIS", tile_url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}", is_dark=False, swatch_colors="#f0f0f0,#d8d8d8,#c0c0c0"),
-            models.CustomMapTheme(id="dark_gray", label="Dark Canvas", description="Dark muted gray base for dark posters", theme_group="ESRI / ArcGIS", tile_url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", is_dark=True, swatch_colors="#2a2a2a,#1a1a1a,#383838"),
-            # Specialty
-            models.CustomMapTheme(id="topo_open", label="OpenTopoMap", description="Open-source topographic with elevation contours", theme_group="Specialty", tile_url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", is_dark=False, swatch_colors="#eee8d8,#b8d0e8,#c8e0c0"),
-            models.CustomMapTheme(id="osm", label="OpenStreetMap", description="Classic community-rendered map", theme_group="Specialty", tile_url="https://tile.openstreetmap.org/{z}/{x}/{y}.png", is_dark=False, swatch_colors="#f8f4f0,#aad3df,#c8e8a8"),
-        ]
-        db.add_all(themes)
-        logger.info("Seeded default custom_map_themes")
-
-    # Seed vector-styled advanced custom themes individually if they don't exist
-    for t_data in [
-        {
-            "id": "terminal",
-            "label": "The Terminal",
-            "description": "Neon, high-contrast, technical, cyberpunk web of roads.",
-            "theme_group": "Custom",
-            "tile_url": "https://tiles.openfreemap.org/styles/liberty",
-            "is_dark": True,
-            "swatch_colors": "#0d1117,#00ff00,#30363d",
-            "config": {
-                "useCustomStyles": True,
-                "backgroundColor": "#0d1117",
-                "waterColor": "#0d1117",
-                "parkColor": "#0d1117",
-                "showParks": False,
-                "roadMinorColor": "#30363d",
-                "roadMinorWidth": 1.0,
-                "roadMajorColor": "#00ff00",
-                "roadMajorWidth": 2.5,
-                "showLabels": True,
-                "labelColor": "#ffffff",
-                "labelHaloColor": "#00ff00",
-                "labelFont": "monospace",
-                "showBuildings": False,
-                "buildingColor": "#0d1117",
-                "buildingOpacity": 0.0,
-                "extrudeBuildings": False,
-                "roadCap": "round"
-            }
-        },
-        {
-            "id": "ashen-path",
-            "label": "The Ashen Path",
-            "description": "Grim, heavy, cinematic fantasy capital with crimson arteries.",
-            "theme_group": "Custom",
-            "tile_url": "https://tiles.openfreemap.org/styles/liberty",
-            "is_dark": True,
-            "swatch_colors": "#1c1c1c,#0f0f0f,#8b0000",
-            "config": {
-                "useCustomStyles": True,
-                "backgroundColor": "#1c1c1c",
-                "waterColor": "#0f0f0f",
-                "parkColor": "#1c1c1c",
-                "showParks": False,
-                "roadMinorColor": "#3a3a3a",
-                "roadMinorWidth": 1.0,
-                "roadMajorColor": "#8b0000",
-                "roadMajorWidth": 2.5,
-                "showLabels": True,
-                "labelColor": "#d4af37",
-                "labelHaloColor": "#1c1c1c",
-                "labelFont": "serif",
-                "showBuildings": True,
-                "buildingColor": "#2a2a2a",
-                "buildingOpacity": 0.7,
-                "extrudeBuildings": True,
-                "roadCap": "round"
-            }
-        },
-        {
-            "id": "schematic",
-            "label": "The Schematic",
-            "description": "Precise blueprint retro-technical document style map.",
-            "theme_group": "Custom",
-            "tile_url": "https://tiles.openfreemap.org/styles/liberty",
-            "is_dark": True,
-            "swatch_colors": "#004da3,#003b7e,#ffffff",
-            "config": {
-                "useCustomStyles": True,
-                "backgroundColor": "#004da3",
-                "waterColor": "#003b7e",
-                "parkColor": "#004da3",
-                "showParks": False,
-                "roadMinorColor": "#ffffff",
-                "roadMinorWidth": 1.0,
-                "roadMajorColor": "#ffffff",
-                "roadMajorWidth": 2.5,
-                "showLabels": True,
-                "labelColor": "#ffffff",
-                "labelHaloColor": "#004da3",
-                "labelFont": "sans-serif",
-                "showBuildings": True,
-                "buildingColor": "#ffffff",
-                "buildingOpacity": 0.2,
-                "extrudeBuildings": False,
-                "roadCap": "square"
-            }
-        },
-        {
-            "id": "monolith",
-            "label": "The Monolith",
-            "description": "Ruthlessly clean and stark high-contrast minimalist flow of streets.",
-            "theme_group": "Custom",
-            "tile_url": "https://tiles.openfreemap.org/styles/liberty",
-            "is_dark": False,
-            "swatch_colors": "#f9f9f9,#ffffff,#000000",
-            "config": {
-                "useCustomStyles": True,
-                "backgroundColor": "#f9f9f9",
-                "waterColor": "#ffffff",
-                "parkColor": "#f9f9f9",
-                "showParks": False,
-                "roadMinorColor": "#000000",
-                "roadMinorWidth": 0.6,
-                "roadMajorColor": "#000000",
-                "roadMajorWidth": 6.0,
-                "showLabels": False,
-                "labelColor": "#000000",
-                "labelHaloColor": "#ffffff",
-                "labelFont": "sans-serif",
-                "showBuildings": False,
-                "buildingColor": "#f9f9f9",
-                "buildingOpacity": 0.0,
-                "extrudeBuildings": False,
-                "roadCap": "round"
-            }
-        }
-    ]:
-        exists = db.query(models.CustomMapTheme).filter(models.CustomMapTheme.id == t_data["id"]).first()
-        if not exists:
-            new_t = models.CustomMapTheme(
-                id=t_data["id"],
-                label=t_data["label"],
-                description=t_data["description"],
-                theme_group=t_data["theme_group"],
-                tile_url=t_data["tile_url"],
-                is_dark=t_data["is_dark"],
-                swatch_colors=t_data["swatch_colors"],
-                is_enabled=True,
-                config=json.dumps(t_data["config"])
-            )
-            db.add(new_t)
-            logger.info(f"Seeded default vector theme: {t_data['id']}")
-    
     db.commit()
 except Exception as e:
     logger.error(f"Error seeding database: {e}")
     db.rollback()
+
 
 # Stripe setup
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "")
@@ -242,6 +81,16 @@ STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
 stripe.api_key = STRIPE_SECRET_KEY
 
 app = FastAPI(title="MapMaker API", version="1.0.0")
+
+from app.services import map_generator
+
+@app.on_event("startup")
+async def startup_event():
+    await map_generator.init_browser()
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    await map_generator.close_browser()
 
 # CORS middleware
 app.add_middleware(
@@ -259,26 +108,45 @@ app.mount("/data", StaticFiles(directory=DATA_DIR), name="data")
 
 @app.post("/api/auth/register", response_model=dict)
 def register_user(payload: dict, db: Session = Depends(get_db)):
+    import secrets
     email = payload.get("email")
     password = payload.get("password")
     if not email or not password:
         raise HTTPException(status_code=400, detail="Email and password are required")
-    
+
     existing = db.query(models.User).filter(models.User.email == email).first()
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
-    
+
+    verification_token = secrets.token_urlsafe(32)
     user = models.User(
         email=email,
         hashed_password=get_password_hash(password),
-        is_admin=False
+        is_admin=False,
+        is_verified=False,
+        verification_token=verification_token
     )
     db.add(user)
     db.commit()
     db.refresh(user)
-    
-    access_token = create_access_token(data={"sub": user.email})
-    return {"access_token": access_token, "token_type": "bearer", "email": user.email, "is_admin": user.is_admin}
+
+    send_verification_email(email, verification_token)
+
+    return {"message": "Registration successful. Please check your email to verify your account.", "email": user.email}
+
+
+@app.get("/api/auth/verify", response_model=dict)
+def verify_email(token: str, db: Session = Depends(get_db)):
+    user = db.query(models.User).filter(models.User.verification_token == token).first()
+    if not user:
+        raise HTTPException(status_code=400, detail="Invalid or expired verification token")
+    if user.is_verified:
+        return {"message": "Email already verified"}
+    user.is_verified = True
+    user.verification_token = None
+    db.commit()
+    return {"message": "Email verified successfully"}
+
 
 @app.post("/api/auth/token", response_model=dict)
 def login_for_access_token(payload: dict, db: Session = Depends(get_db)):
@@ -286,11 +154,14 @@ def login_for_access_token(payload: dict, db: Session = Depends(get_db)):
     password = payload.get("password")
     if not email or not password:
         raise HTTPException(status_code=400, detail="Email and password are required")
-        
+
     user = db.query(models.User).filter(models.User.email == email).first()
     if not user or not verify_password(password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
-        
+
+    if not user.is_verified:
+        raise HTTPException(status_code=403, detail="Please verify your email before logging in. Check your inbox.")
+
     access_token = create_access_token(data={"sub": user.email})
     return {"access_token": access_token, "token_type": "bearer", "email": user.email, "is_admin": user.is_admin}
 
@@ -326,9 +197,10 @@ def list_frames(db: Session = Depends(get_db)):
     return res
 
 @app.post("/api/client/preview")
-def preview_mockup(
+async def preview_mockup(
     mockup_id: int = Form(...),
-    poster_image: UploadFile = File(...),
+    poster_image: UploadFile = File(None),
+    map_config: str = Form(None),
     db: Session = Depends(get_db)
 ):
     mockup = db.query(models.Mockup).filter(models.Mockup.id == mockup_id).first()
@@ -340,7 +212,19 @@ def preview_mockup(
 
     try:
         psd_bytes = open(mockup.psd_path, "rb").read()
-        poster_bytes = poster_image.file.read()
+        
+        if map_config:
+            config_dict = json.loads(map_config)
+            # Render high-resolution map poster on the server at preview resolution (1000x1333 px)
+            poster_img = await map_generator.render_map_poster_server(config_dict, width=1000, height=1333)
+            import io
+            img_byte_arr = io.BytesIO()
+            poster_img.save(img_byte_arr, format="PNG")
+            poster_bytes = img_byte_arr.getvalue()
+        elif poster_image:
+            poster_bytes = poster_image.file.read()
+        else:
+            raise HTTPException(status_code=400, detail="Either poster_image or map_config must be provided")
         
         # Call the user's render service
         rendered_image = render_service.process_psd_mockup(
@@ -362,7 +246,7 @@ def preview_mockup(
         raise HTTPException(status_code=500, detail=f"Rendering failed: {str(e)}")
 
 @app.post("/api/client/checkout")
-def create_checkout(payload: dict, db: Session = Depends(get_db)):
+def create_checkout(payload: dict, request: Request, db: Session = Depends(get_db)):
     frame_id = payload.get("frame_id")
     mockup_id = payload.get("mockup_id")
     map_config = payload.get("map_config")
@@ -371,6 +255,30 @@ def create_checkout(payload: dict, db: Session = Depends(get_db)):
 
     if not frame_id or not map_config or not customer_email:
         raise HTTPException(status_code=400, detail="Missing required checkout details")
+
+    # Guard: check if the customer email belongs to an admin
+    target_user = db.query(models.User).filter(models.User.email == customer_email).first()
+    if target_user and target_user.is_admin:
+        raise HTTPException(status_code=403, detail="Admins cannot place customer orders")
+
+    # Guard: check Authorization header if logged in
+    auth_user = None
+    auth_header = request.headers.get("Authorization")
+    if auth_header and auth_header.startswith("Bearer "):
+        token = auth_header.split(" ")[1]
+        try:
+            from jose import jwt
+            from .core.auth import SECRET_KEY, ALGORITHM
+            payload_data = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+            email = payload_data.get("sub")
+            if email:
+                auth_user = db.query(models.User).filter(models.User.email == email).first()
+        except Exception:
+            pass
+
+    if auth_user:
+        if auth_user.is_admin:
+            raise HTTPException(status_code=403, detail="Admins cannot place customer orders")
 
     frame = db.query(models.Frame).filter(models.Frame.id == frame_id).first()
     if not frame:
@@ -383,6 +291,7 @@ def create_checkout(payload: dict, db: Session = Depends(get_db)):
     # Create the pending order record
     order = models.Order(
         id=order_id,
+        user_id=auth_user.id if auth_user else None,
         customer_email=customer_email,
         frame_id=frame.id,
         mockup_id=mockup_id,
@@ -514,12 +423,12 @@ def get_order(order_id: str, db: Session = Depends(get_db)):
     }
 
 @app.post("/api/orders/{order_id}/render-final")
-def render_final_order(
+async def render_final_order(
     order_id: str, 
-    poster_image: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
-    # Fulfill the order by overlaying the high-res poster onto the chosen mockup scene
+    import io
+    # Fulfill the order by rendering the high-res poster and overlaying it onto the chosen mockup scene
     order = db.query(models.Order).filter(models.Order.id == order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -527,11 +436,26 @@ def render_final_order(
     if order.payment_status != "paid":
         raise HTTPException(status_code=400, detail="Order has not been paid yet")
         
+    try:
+        # Load and parse map config
+        map_config = json.loads(order.map_config)
+        
+        # Render high-res map poster on the server (1500x2000 px)
+        poster_img = await map_generator.render_map_poster_server(map_config, width=1500, height=2000)
+        
+        # Convert PIL image to bytes
+        img_byte_arr = io.BytesIO()
+        poster_img.save(img_byte_arr, format="PNG")
+        poster_bytes = img_byte_arr.getvalue()
+        
+    except Exception as e:
+        logger.error(f"Server-side map rendering failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Map rendering failed: {str(e)}")
+        
     if not order.mockup_id:
         # User chose poster only (no mockup background needed). 
         # Simply save the poster image directly as final artifact.
         try:
-            poster_bytes = poster_image.file.read()
             final_path = os.path.join(ORDERS_DIR, f"{order.id}_poster.png")
             with open(final_path, "wb") as f:
                 f.write(poster_bytes)
@@ -548,9 +472,8 @@ def render_final_order(
         
     try:
         psd_bytes = open(mockup.psd_path, "rb").read()
-        poster_bytes = poster_image.file.read()
         
-        # Render high quality final image
+        # Render high quality final image using server-rendered poster bytes
         rendered_image = render_service.process_psd_mockup(
             psd_bytes=psd_bytes,
             asset_bytes=poster_bytes,
@@ -569,10 +492,116 @@ def render_final_order(
         logger.error(f"Fulfillment failed: {e}")
         raise HTTPException(status_code=500, detail=f"Fulfillment rendering failed: {str(e)}")
 
+# ==================== CLIENT ORDERS & STATS ====================
+
+@app.get("/api/client/orders")
+def list_client_orders(
+    current_user: models.User = Depends(get_current_client_user),
+    db: Session = Depends(get_db)
+):
+    import datetime
+    
+    # Fetch all orders belonging to this user
+    orders = db.query(models.Order).filter(
+        (models.Order.user_id == current_user.id) | 
+        (models.Order.customer_email == current_user.email)
+    ).order_by(models.Order.created_at.desc()).all()
+    
+    res = []
+    for o in orders:
+        try:
+            m_config = json.loads(o.map_config)
+        except Exception:
+            m_config = {}
+            
+        frame_name = "Poster Only"
+        if o.frame:
+            frame_name = o.frame.name
+            
+        # Determine status and ETA dynamically based on creation time
+        now = datetime.datetime.utcnow()
+        diff = now - o.created_at
+        
+        if o.payment_status == "pending":
+            status_val = "Processing"
+            eta_val = "Awaiting Payment"
+        elif o.payment_status == "failed":
+            status_val = "Cancelled"
+            eta_val = "Payment Failed"
+        elif o.payment_status == "paid":
+            if diff.total_seconds() < 300: # < 5 mins
+                status_val = "Processing"
+                eta_val = "Estimated 5 days"
+            elif diff.total_seconds() < 900: # 5 to 15 mins
+                status_val = "Printing"
+                eta_val = "Estimated 4 days"
+            elif diff.total_seconds() < 1800: # 15 to 30 mins
+                status_val = "Shipped"
+                eta_val = "Estimated 2 days"
+            else:
+                status_val = "Delivered"
+                eta_val = "Delivered"
+        else:
+            status_val = "Processing"
+            eta_val = "Pending Update"
+            
+        res.append({
+            "id": o.id[:8].upper() if len(o.id) > 8 else o.id.upper(),
+            "city": m_config.get("title", "Custom Location").capitalize(),
+            "style": m_config.get("theme", "CustomTheme").capitalize(),
+            "size": m_config.get("size", "50×70 cm"),
+            "frame": frame_name,
+            "status": status_val,
+            "date": o.created_at.strftime("%b %d, %Y"),
+            "total": o.amount_total / 100.0,
+            "eta": eta_val,
+            "thumb": o.final_rendered_image_path or "/posters/poster-cream.png"
+        })
+    return res
+
+@app.get("/api/client/stats")
+def get_client_stats(
+    current_user: models.User = Depends(get_current_client_user),
+    db: Session = Depends(get_db)
+):
+    import datetime
+    
+    # 1. Total designs
+    saved_count = db.query(models.SavedDesign).filter(models.SavedDesign.user_id == current_user.id).count()
+    
+    # 2. Orders queries
+    user_orders = db.query(models.Order).filter(
+        (models.Order.user_id == current_user.id) | 
+        (models.Order.customer_email == current_user.email)
+    ).all()
+    
+    total_orders = 0
+    in_transit = 0
+    total_spent_cents = 0
+    
+    now = datetime.datetime.utcnow()
+    
+    for o in user_orders:
+        if o.payment_status == "paid":
+            total_orders += 1
+            total_spent_cents += o.amount_total
+            
+            # Determine dynamic status
+            diff = now - o.created_at
+            if diff.total_seconds() < 1800: # not yet delivered (less than 30 mins for demo)
+                in_transit += 1
+                
+    return {
+        "total_orders": str(total_orders),
+        "in_transit": str(in_transit),
+        "saved_designs": str(saved_count),
+        "total_spent": f"${total_spent_cents / 100.0:.2f}".replace(".00", "")
+    }
+
 # ==================== SAVED DESIGNS (USER ACCOUNTS) ====================
 
 @app.post("/api/client/designs")
-def save_design(payload: dict, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+def save_design(payload: dict, current_user: models.User = Depends(get_current_client_user), db: Session = Depends(get_db)):
     name = payload.get("name", "My Map Design")
     map_config = payload.get("map_config")
     if not map_config:
@@ -590,7 +619,7 @@ def save_design(payload: dict, current_user: models.User = Depends(get_current_u
     return {"id": design.id, "name": design.name, "created_at": design.created_at}
 
 @app.get("/api/client/designs")
-def get_user_designs(current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_user_designs(current_user: models.User = Depends(get_current_client_user), db: Session = Depends(get_db)):
     designs = db.query(models.SavedDesign).filter(models.SavedDesign.user_id == current_user.id).all()
     return [{
         "id": d.id,
@@ -600,7 +629,7 @@ def get_user_designs(current_user: models.User = Depends(get_current_user), db: 
     } for d in designs]
 
 @app.delete("/api/client/designs/{design_id}")
-def delete_design(design_id: int, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+def delete_design(design_id: int, current_user: models.User = Depends(get_current_client_user), db: Session = Depends(get_db)):
     design = db.query(models.SavedDesign).filter(
         models.SavedDesign.id == design_id,
         models.SavedDesign.user_id == current_user.id
