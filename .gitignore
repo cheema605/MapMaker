@@ -5,12 +5,16 @@ venv/
 .cache/
 backend/*.db
 
-# Node
+# Node & Build Caches
 node_modules/
 .next/
 out/
 dist/
+*.tsbuildinfo
+.eslintcache
+.turbo/
 
 # Env & Logs
 .env*
 *.log
+
